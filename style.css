@@ -1177,3 +1177,58 @@ fieldset .dot {
     display: none;
   }
 }
+.sync-button {
+  color: var(--green);
+  background: var(--tint);
+  box-shadow: none;
+  height: 34px;
+  border: 0;
+  gap: 5px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+#modal .error {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 761px) and (max-width: 1120px) {
+  #header {
+    gap: 20px;
+  }
+  nav {
+    gap: 15px;
+  }
+  .head-actions {
+    gap: 6px;
+  }
+  nav button {
+    font-size: 13px;
+  }
+}
+@media (min-width: 761px) and (max-width: 990px) {
+  nav .icon {
+    display: none;
+  }
+}
+@media (max-width: 820px) {
+  .head-actions .divider {
+    display: none;
+  }
+  .head-actions {
+    gap: 3px;
+  }
+  .sync-button {
+    padding: 0 8px;
+  }
+}
+@media (max-width: 370px) {
+  .sync-button {
+    font-size: 0;
+    gap: 0;
+  }
+  .head-actions .currency {
+    gap: 5px;
+  }
+  .head-actions .flag {
+    display: none;
+  }
+}

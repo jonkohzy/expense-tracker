@@ -65,4 +65,5 @@
 <symbol viewBox="0 0 24 24" id="music"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
 <symbol viewBox="0 0 24 24" id="shirt"><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></symbol>
 <symbol viewBox="0 0 24 24" id="cable-car"><path d="M10 3h.01"/><path d="M14 2h.01"/><path d="m2 9 20-5"/><path d="M12 12V6.5"/><rect width="16" height="10" x="4" y="12" rx="3"/><path d="M9 12v5"/><path d="M15 12v5"/><path d="M4 17h16"/></symbol>
+<symbol viewBox="0 0 24 24" id="cloud"><path d="M17 19H7a5 5 0 1 1 .5-10A6 6 0 0 1 19 10a4.6 4.6 0 0 1-2 9Z"/></symbol>
 </svg>

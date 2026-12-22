@@ -1,3 +1,4 @@
+import { cloud, cloudUrl, localOrigin, checked, request, push } from './sync.mjs?v=3'
 import {
   colors,
   currencies,
@@ -21,13 +22,14 @@ const key = 'roam-planner-v1'
 let db,
   saved,
   blocked = false
-try {
-  saved = localStorage.getItem(key)
-  db = saved ? JSON.parse(saved) : sample()
-} catch {
-  blocked = true
-  db = fresh()
-}
+if (!cloud)
+  try {
+    saved = localStorage.getItem(key)
+    db = saved ? JSON.parse(saved) : sample()
+  } catch {
+    blocked = true
+    db = fresh()
+  }
 let page = 'overview',
   filters = {},
   sort = 'date',
@@ -100,17 +102,82 @@ function notify(message) {
   $('#toast').hidden = false
   timer = setTimeout(() => ($('#toast').hidden = true), 3500)
 }
-function commit(next, message, reset = false) {
+let version = -1,
+  saving = false,
+  checking = false,
+  status = 'Connecting'
+const syncButton = () =>
+  button('sync', cloud ? status : 'Sync', 'cloud', 'sync-button', '', 'Sync across devices')
+function setStatus(value) {
+  status = value
+  const b = $('.sync-button')
+  if (b) b.innerHTML = icon('cloud') + value
+}
+function syncError(e) {
+  return e instanceof TypeError || e.name === 'TimeoutError'
+    ? 'Could not confirm the save. Check your connection and try again.'
+    : e.message
+}
+async function pull() {
+  if (!cloud || checking || saving || modal.open || (document.hidden && version >= 0)) return
+  checking = true
+  const initial = version === -1
+  if (initial) main.innerHTML = '<div class="empty"><h2>Opening your private planner…</h2></div>'
   try {
-    if (blocked) throw Error()
-    if (saved !== localStorage.getItem(key))
-      return error('Your data changed in another tab. Reload before saving.')
-    const str = JSON.stringify(next)
-    localStorage.setItem(key, str)
-    saved = str
-    db = next
+    const result = await request(version)
+    if (saving || modal.open) return
+    setStatus('Synced')
+    if (!result || result.version <= version) return
+    version = result.version
+    db = result.db ?? sample()
+    if (filters.trip && filters.trip !== 'none' && !findTrip(filters.trip)) filters.trip = ''
+    if (filters.category && !findCat(filters.category)) filters.category = ''
+    const typing = document.activeElement?.id === 'query'
+    const caret = typing ? $('#query').selectionStart : null
+    render()
+    if (typing) {
+      $('#query').focus({ preventScroll: true })
+      $('#query').setSelectionRange(caret, caret)
+    }
+    if (!initial) notify('Updated from another device')
   } catch {
-    return error('Could not save. Check browser storage permissions or available space.')
+    setStatus('Retry')
+    if (initial)
+      main.innerHTML = `<section class="panel empty"><h2>Cannot open your planner</h2><p>Check your connection and ChatGPT sign-in.</p>${button('retry', 'Try again', 'refresh-cw', 'primary')}</section>`
+  } finally {
+    checking = false
+  }
+}
+async function commit(next, message, reset = false, replace = false) {
+  if (saving) return
+  if (cloud) {
+    saving = true
+    modal.inert = true
+    setStatus('Saving…')
+    try {
+      const stored = await push(version, db, next, replace)
+      version = stored.version
+      db = stored.db
+      setStatus('Synced')
+    } catch (e) {
+      setStatus('Review')
+      return error(syncError(e))
+    } finally {
+      modal.inert = false
+      saving = false
+    }
+  } else {
+    try {
+      if (blocked) throw Error()
+      if (saved !== localStorage.getItem(key))
+        return error('Your data changed in another tab. Reload before saving.')
+      const str = JSON.stringify(next)
+      localStorage.setItem(key, str)
+      saved = str
+      db = next
+    } catch {
+      return error('Could not save. Check browser storage permissions or available space.')
+    }
   }
   if (reset) {
     filters = {}
@@ -137,14 +204,14 @@ function render() {
     <nav>${Object.entries(pages)
       .map(([k, [label, ic]]) => button(k, label, ic, k === page ? 'active' : ''))
       .join('')}</nav>
-    <div class="head-actions">${button('base', `<span class="flag">${flag(country(db.base))}</span>${db.base}${icon('chevron-down', 15)}`, '', 'currency', '', 'Change home currency')}
+    <div class="head-actions">${syncButton()}${button('base', `<span class="flag">${flag(country(db.base))}</span>${db.base}${icon('chevron-down', 15)}`, '', 'currency', '', 'Change home currency')}
     <span class="divider"></span>${button('settings', '', 'settings', 'plain', '', 'Settings and data')}</div>`
   main.innerHTML =
     (blocked
       ? '<p class="error">Local storage unavailable. Enable storage and reload to use Roam.</p>'
       : '') +
     (page === 'overview' ? overview() : management()) +
-    `<footer>${icon('hard-drive', 15)} Saved in this browser only <span>·</span> ${button('data', 'Import or export CSV', '', 'link')}</footer>`
+    `<footer>${cloud ? icon('cloud', 15) + ' Private planner' : icon('hard-drive', 15) + ' Saved in this browser only'} <span>·</span> ${button('data', 'Import or export CSV', '', 'link')}</footer>`
   if (page === 'overview') refresh()
 }
 function picker(name, ic, label, items, active) {
@@ -667,7 +734,7 @@ function dataDialog() {
     `<p>Save your spreadsheet as CSV (UTF-8) with a header row. Include Description, Date (YYYY-MM-DD) and Amount. Optional columns are Category, Trip, Currency and Rate. Foreign amounts need a rate in ${db.base} per unit.</p>
     ${button('template', 'Download CSV template', 'download', 'link')}
     <label>CSV file<input name="file" type="file" accept=".csv,text/csv" required></label>
-    <p>Imports append rows, including duplicates. Export includes all expense rows and their rates. Trip budgets and category styling stay in this browser.</p>`,
+    <p>Imports append rows, including duplicates. Export includes all expense rows and their rates. CSV files omit trip budgets and category styling.</p>`,
     'Review import',
     async () => {
       const file = modal.querySelector('input').files[0]
@@ -685,10 +752,112 @@ function dataDialog() {
     button('exportAll', 'Export all', 'download', 'link'),
   )
 }
+function backup() {
+  const a = document.createElement('a')
+  a.download = 'roam-' + today() + '.json'
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ roam: 1, db })], { type: 'application/json' }))
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+}
+function reviewTransfer(incoming) {
+  const next = checked(incoming)
+  if (version > 0 && !db.sample) {
+    show(
+      'Planner already in use',
+      `<p>Your synced planner already contains saved data. To add expenses from another device, export those expenses as CSV there and import the file here.</p>${button('data', 'Import CSV', 'upload')}`,
+    )
+    return
+  }
+  const expenseCount = next.expenses.filter((e) => !e.sample).length
+  confirmAction(
+    'Import this planner?',
+    `Copy ${count(expenseCount, 'personal expense')}, trips, categories, budgets and rates to your private planner? This replaces the current sample planner. Your local copy stays on the original device.`,
+    'Import planner',
+    () => commit(next, 'Planner imported', true, true),
+  )
+}
+function syncDialog() {
+  if (cloud) {
+    show(
+      'Device sync',
+      `<p>Open this private planner with the same ChatGPT account on each device. Changes are saved online and checked when you return to the app and every 15 seconds while it is open.</p>
+      ${button('check', 'Check for updates', 'refresh-cw')}
+      ${button('copyLink', 'Copy private link', 'cloud')}
+      ${button('backup', 'Download planner backup', 'download')}
+      ${version === 0 || db.sample ? button('restore', 'Import from GitHub Pages', 'upload') : ''}`,
+    )
+    return
+  }
+  show(
+    'Sync across devices',
+    `<p>Use the private planner on each device. Sign in with the owner’s ChatGPT account. This browser’s local planner will stay separate.</p>
+    ${
+      saved
+        ? `<p class="note">Transfer a copy of your planner, including trips, budgets and exchange rates. Review the import in the new tab.</p>
+    ${button('transfer', 'Transfer this planner', 'cloud', 'primary')}`
+        : ''
+    }
+    ${button('openCloud', 'Open synced planner', 'cloud', saved ? '' : 'primary')}
+    ${button('backup', 'Download planner backup', 'download')}`,
+  )
+}
+let recipient
+function transfer() {
+  recipient = window.open(cloudUrl + '/?transfer=1', '_blank')
+  show(
+    'Transfer this planner',
+    `<p>Sign in and confirm the import in the private tab. If the import prompt doesn’t appear, download a backup here and choose <strong>Synced → Import from GitHub Pages</strong> in the private planner.</p>
+    ${button('backup', 'Download planner backup', 'download')}
+    ${button('openCloud', 'Open synced planner', 'cloud')}`,
+  )
+}
+window.addEventListener('message', (e) => {
+  if (
+    !cloud &&
+    recipient &&
+    e.source === recipient &&
+    e.origin === cloudUrl &&
+    e.data === 'roam-ready' &&
+    modal.open
+  ) {
+    recipient.postMessage({ roam: 1, db }, cloudUrl)
+    recipient = null
+  }
+  if (
+    cloud &&
+    e.source &&
+    e.source === window.opener &&
+    e.origin === localOrigin &&
+    e.data?.roam === 1 &&
+    version >= 0 &&
+    !modal.open
+  ) {
+    try {
+      reviewTransfer(e.data.db)
+    } catch (err) {
+      error(err.message)
+    }
+  }
+})
+function restore() {
+  show(
+    'Import from GitHub Pages',
+    `<p>On the device with your original records, open Roam on GitHub Pages and choose <strong>Sync → Download planner backup</strong>. Select that JSON file here.</p>
+    <label>Roam backup<input name="file" type="file" accept=".json,application/json" required></label>`,
+    'Review import',
+    async () => {
+      const file = modal.querySelector('input').files[0]
+      const value = JSON.parse(await file.text())
+      if (value.roam !== 1) throw Error('Select a Roam JSON backup.')
+      reviewTransfer(value.db)
+    },
+  )
+}
 function settings() {
   show(
     'Settings and data',
-    `<p>Expenses are saved only in this browser. Clearing site data will erase them. Export a copy before switching devices.</p>
+    `<p>${cloud ? 'Changes sync through your private planner. Stay online while saving.' : 'This copy is saved in your browser. Use the private planner to sync across devices.'}</p>
+    ${button('sync', 'Sync across devices', 'cloud')}
     ${button('base', 'Home currency · ' + db.base, 'globe')}${button('data', 'Import or export CSV', 'file-spreadsheet')}
     ${db.sample ? button('clear', 'Dismiss sample data', 'x') : ''}`,
   )
@@ -701,6 +870,37 @@ document.addEventListener('click', (event) => {
   const entry = db.expenses.find((x) => x.id === val)
   if (pages[act]) return navigate(act)
   switch (act) {
+    case 'sync':
+      syncDialog()
+      break
+    case 'check':
+      modal.close()
+      pull()
+      break
+    case 'retry':
+      location.reload()
+      break
+    case 'backup':
+      backup()
+      break
+    case 'openCloud':
+      window.open(cloudUrl, '_blank', 'noopener,noreferrer')
+      break
+    case 'transfer':
+      transfer()
+      break
+    case 'restore':
+      restore()
+      break
+    case 'copyLink':
+      navigator.clipboard
+        .writeText(cloudUrl)
+        .then(() => {
+          modal.close()
+          notify('Link copied')
+        })
+        .catch(() => error(cloudUrl))
+      break
     case 'settings':
       settings()
       break
@@ -735,7 +935,7 @@ document.addEventListener('click', (event) => {
     case 'clear':
       confirmAction(
         'Dismiss sample data?',
-        'Remove sample trips and expenses from this browser. Your categories and currency settings will stay.',
+        'Remove sample trips and expenses from this planner. Your categories and currency settings will stay.',
         'Start fresh',
         () => commit(personal(db), 'Sample data removed', true),
       )
@@ -826,7 +1026,23 @@ main.addEventListener('change', (e) => {
   current = 1
   render()
 })
-window.addEventListener('storage', (event) => {
-  if ((event.key === key || event.key === null) && !modal.open) location.reload()
-})
-render()
+if (cloud) {
+  modal.addEventListener('cancel', (e) => {
+    if (saving) e.preventDefault()
+  })
+  modal.addEventListener('close', pull)
+  document.addEventListener('visibilitychange', pull)
+  window.addEventListener('online', pull)
+  window.addEventListener('focus', pull)
+  setInterval(pull, 15000)
+  await pull()
+  if (window.opener && new URL(location.href).searchParams.has('transfer') && version >= 0) {
+    window.opener.postMessage('roam-ready', localOrigin)
+    history.replaceState(null, '', '/')
+  }
+} else {
+  window.addEventListener('storage', (event) => {
+    if ((event.key === key || event.key === null) && !modal.open) location.reload()
+  })
+  render()
+}
