@@ -3,6 +3,7 @@ import {
   currencies,
   id,
   validNumber,
+  ratePair,
   fresh,
   sample,
   personal,
@@ -11,7 +12,7 @@ import {
   filter,
   toCSV,
   importCSV,
-} from './model.mjs'
+} from './model.mjs?v=2'
 
 const $ = (s) => document.querySelector(s)
 const main = $('#main'),
@@ -65,6 +66,8 @@ const fmt = (n, c = db.base) =>
     currency: c,
     currencyDisplay: 'narrowSymbol',
   }).format(n)
+// Remember the display direction for each pair until the page is reloaded.
+const reversedPairs = new Set()
 const rateFmt = (n) => Number(n.toPrecision(9)).toString()
 const dateFmt = (s) =>
   new Date(s + 'T12:00:00').toLocaleDateString('en-GB', {
@@ -245,6 +248,20 @@ function refresh() {
   $('#summary').innerHTML = summary(list)
   $('#rows').innerHTML = rows(list)
 }
+function swapDirection(key) {
+  if (reversedPairs.has(key)) reversedPairs.delete(key)
+  else reversedPairs.add(key)
+}
+function rateQuote(code, value) {
+  const reversed = reversedPairs.has(code + db.base)
+  const pair = ratePair(value)
+  return reversed
+    ? `1 ${db.base} = ${rateFmt(pair.inverse)} ${code}`
+    : `1 ${code} = ${rateFmt(pair.direct)} ${db.base}`
+}
+function rateCard(code, value) {
+  return `<h3 aria-live="polite">${rateQuote(code, value)}</h3>${button('swapCard', 'Reverse rate', 'arrow-right-left', 'link', code)}`
+}
 function management() {
   const isTrip = page === 'trips',
     isRate = page === 'rates'
@@ -255,7 +272,7 @@ function management() {
       : db.categories
   const type = isTrip ? 'trip' : isRate ? 'rate' : 'category'
   return `<div class="headline"><h1>${pages[page][0]}</h1><div class="actions">${db.sample ? button('clear', 'Dismiss sample data', '', 'link') : ''}${button(type, 'Add ' + type, 'plus', 'primary')}</div></div>
-    ${isRate ? `<p>Rates are in ${db.base} per unit of foreign currency. Changes apply to new expenses only.</p>` : ''}
+    ${isRate ? `<p>Reverse a rate to see the same conversion in the other direction. Rate changes apply to new expenses only.</p>` : ''}
     <div class="cards">${items
       .map((item) => {
         const list = db.expenses.filter((e) => e[type] === item.id || (isRate && e.currency === item.id))
@@ -268,7 +285,7 @@ function management() {
         return `<section class="panel item"><div class="item-top"><span class="mark">${mark}</span><h2>${h(item.name || item.id)}</h2>${button(type, '', 'pencil', 'plain', item.id, 'Edit ' + h(item.name || item.id))}</div>
         ${
           isRate
-            ? `<h3>1 ${item.id} = ${rateFmt(item.rate)} ${db.base}</h3>`
+            ? rateCard(item.id, item.rate)
             : `<h3>${fmt(sum)} <span class="code">${db.base}</span></h3>
         ${item.budget ? `<progress value="${Math.min(sum, item.budget)}" max="${item.budget}"></progress><p>${fmt(Math.abs(item.budget - sum))} ${sum > item.budget ? 'over budget' : 'left of ' + fmt(item.budget)}</p>` : ''}
         ${button(isTrip ? 'viewTrip' : 'viewCat', count(list.length, 'expense') + icon('chevron-right', 16), '', 'link', item.id)}`
@@ -344,44 +361,60 @@ function upsert(list, item) {
     : [item, ...list]
 }
 function rateFields() {
-  return `<div id="conversion"><div class="rate-label"><span id="pair"></span>${button('fetch', 'Get latest', 'refresh-cw', 'link')}</div>
-    <input name="rate" aria-label="Exchange rate" placeholder="Enter exchange rate" ${numAttrs}>
+  return `<div id="conversion"><div class="rate-label"><span id="pair" aria-live="polite"></span>${button('swap', 'Swap', 'arrow-right-left', 'link', '', 'Swap exchange rate direction')}${button('fetch', 'Get latest', 'refresh-cw', 'link')}</div>
+    <input name="rate" aria-label="Exchange rate" aria-describedby="pair" placeholder="Enter exchange rate" ${numAttrs}>
     <div class="hint" id="rate-info"></div></div>`
 }
 function rateHandler(form, source, initial, mode) {
   const f = form.elements,
     rate = f.rate,
     info = $('#rate-info')
+  const swap = form.querySelector('[data-act="swap"]')
+  let pair, from, to
+  const reversed = () => reversedPairs.has(from + to)
+
+  // Always preview and submit the unrounded multiplier, even when showing its reciprocal.
+  form.addEventListener('formdata', ({ formData }) => {
+    if (!rate.disabled) formData.set('rate', pair.direct ?? '')
+  })
+  function display() {
+    const [left, right] = reversed() ? [to, from] : [from, to]
+    $('#pair').textContent = '1 ' + left + ' in ' + right
+    const value = reversed() ? pair.inverse : pair.direct
+    rate.value = value == null ? '' : rateFmt(value)
+    preview()
+  }
+  swap.onclick = () => {
+    swapDirection(from + to)
+    display()
+  }
   const update = () => {
     request++
-    const src = source(),
-      from = mode === 'base' ? db.base : src,
-      to = mode === 'base' ? src : db.base
+    const src = source()
+    from = mode === 'base' ? db.base : src
+    to = mode === 'base' ? src : db.base
     const same = from === to
     $('#conversion').hidden = same
     rate.disabled = same
-    rate.value = same ? 1 : (initial(src) ?? '')
-    $('#pair').textContent = '1 ' + from + ' in ' + to
+    pair = ratePair(same ? 1 : initial(src))
+    display()
     info.textContent = rate.value
       ? mode === 'expense'
         ? 'Check this rate against your receipt.'
         : ''
       : 'Enter your own rate or get a reference rate from Frankfurter.'
-    preview()
   }
   function preview() {
     if (mode === 'expense')
       $('#preview').textContent =
-        validNumber(rate.value) && validNumber(f.amount.value)
-          ? fmt(convert({ amount: +f.amount.value, rate: +rate.value }, db.base))
+        validNumber(pair.direct) && validNumber(f.amount.value)
+          ? fmt(convert({ amount: +f.amount.value, rate: pair.direct }, db.base))
           : '—'
   }
   const fetcher = form.querySelector('[data-act="fetch"]')
   let request = 0
   fetcher.onclick = async () => {
-    const src = source(),
-      from = mode === 'base' ? db.base : src,
-      to = mode === 'base' ? src : db.base
+    const src = source()
     const token = ++request
     fetcher.disabled = true
     info.textContent = 'Looking up latest rate…'
@@ -394,9 +427,9 @@ function rateHandler(form, source, initial, mode) {
       const [result] = await response.json()
       if (result.base !== from || result.quote !== to || !validNumber(result.rate)) throw Error()
       if (!form.isConnected || src !== source() || token !== request) return
-      rate.value = result.rate
+      pair = ratePair(result.rate)
       info.textContent = 'Frankfurter · ' + result.date
-      preview()
+      display()
     } catch {
       if (src === source() && token === request)
         info.textContent = 'Rate unavailable. Enter the rate manually.'
@@ -406,6 +439,7 @@ function rateHandler(form, source, initial, mode) {
   }
   rate.oninput = () => {
     request++
+    pair = ratePair(rate.value, reversed())
     info.textContent = ''
     preview()
   }
@@ -727,6 +761,10 @@ document.addEventListener('click', (event) => {
       break
     case 'category':
       editCategory(findCat(val))
+      break
+    case 'swapCard':
+      swapDirection(val + db.base)
+      b.previousElementSibling.textContent = rateQuote(val, db.rates[val])
       break
     case 'rate':
       editRate(val)

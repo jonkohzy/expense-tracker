@@ -9,7 +9,8 @@ Roam is a static travel expense planner. Filter expenses by trip, category, date
 1. Select **Sample data** to start with an empty planner. Saving your first new trip or expense also clears the examples.
 2. Choose your home currency from the header. The default is SGD.
 3. Create a trip or add an expense directly. For a foreign amount, enter how much one unit buys in the home currency, or use **Get latest** for a reference rate.
-4. Use **Exchange rates** to change suggested rates for future entries. Each saved expense keeps its own rate. Changing home currency converts existing rates and budgets at the multiplier you supply. Expenses already in the new home currency use their original amounts.
+4. Select **Swap** beside the exchange rate to enter it in the other direction. For example, if 1 SGD buys 1,000 KRW, enter 1000 under **1 SGD in KRW**. On the **Exchange rates** page, **Reverse rate** flips a saved quote without changing the underlying conversion.
+5. Use **Exchange rates** to change suggested rates for future entries. Each saved expense keeps its own rate. Changing home currency converts existing rates and budgets at the multiplier you supply. Expenses already in the new home currency use their original amounts.
 
 ## Storage and spreadsheets
 

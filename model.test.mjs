@@ -1,6 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { sample, fresh, personal, filter, convert, changeBase, toCSV, importCSV } from './model.mjs'
+import {
+  sample,
+  fresh,
+  personal,
+  filter,
+  convert,
+  ratePair,
+  changeBase,
+  toCSV,
+  importCSV,
+} from './model.mjs'
 
 test('combine trip, category, date and search without changing the records', () => {
   const db = sample()
@@ -66,4 +76,18 @@ test('reject malformed or unconvertible spreadsheet rows without partial imports
     assert.throws(() => importCSV(db, csv + row), /Row 3/)
   }
   assert.equal(db.expenses.length, 0)
+})
+
+test('reverse KRW and SGD for entry without changing the cost in SGD', () => {
+  const pair = ratePair(1000, true)
+  assert.deepEqual(pair, ratePair(0.001))
+  assert.equal(convert({ amount: 18000, rate: pair.direct }, 'SGD'), 18)
+  assert.equal(ratePair('1123.45', true).inverse, 1123.45)
+  assert.equal(ratePair(0.00095).inverse, 1 / 0.00095)
+})
+
+test('empty or invalid rates do not produce a usable reciprocal', () => {
+  for (const value of ['', null, undefined, 0, -1, Infinity, 'invalid']) {
+    assert.deepEqual(ratePair(value, true), { direct: null, inverse: null })
+  }
 })

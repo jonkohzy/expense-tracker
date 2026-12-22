@@ -703,6 +703,16 @@ form p,
   display: flex;
   margin-bottom: 7px;
 }
+.rate-label [data-act='swap'] {
+  margin-right: auto;
+  background: var(--tint);
+  border-radius: 6px;
+  padding: 5px 8px;
+  gap: 4px;
+}
+.rate-label {
+  flex-wrap: wrap;
+}
 .rate-label .icon {
   width: 14px;
 }

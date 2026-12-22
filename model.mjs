@@ -131,6 +131,10 @@ export function digits(code) {
     )
   return precision.get(code)
 }
+export function ratePair(value, reversed = false) {
+  if (!validNumber(value) || !validNumber(1 / value)) return { direct: null, inverse: null }
+  return reversed ? { direct: 1 / value, inverse: +value } : { direct: +value, inverse: 1 / value }
+}
 export function convert(e, base) {
   const factor = 10 ** digits(base)
   const units = e.amount * e.rate * factor
